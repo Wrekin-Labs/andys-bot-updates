@@ -24,19 +24,28 @@
       var raw=localStorage.getItem(storageKey);
       if(raw){
         var state=JSON.parse(raw);
-        if(state&&Number(state.expiresAt||0)>Date.now()){
+        if(state&&state.conversationId&&state.visitorToken&&Number(state.expiresAt||0)>Date.now()){
           conversationId=String(state.conversationId||'');visitorToken=String(state.visitorToken||'');savedName=String(state.name||'');savedEmail=String(state.email||'');return;
         }
       }
     }catch(e){}
-    try{conversationId=sessionStorage.getItem(legacyKey)||localStorage.getItem(legacyKey)||'';savedName=sessionStorage.getItem('deskroute-name-'+key)||'';savedEmail=sessionStorage.getItem('deskroute-email-'+key)||''}catch(e){}
+    // A legacy conversation ID alone is not a credential. Start a fresh chat instead.
+    clearState();
   }
-  function persistState(){if(!conversationId)return;try{localStorage.setItem(storageKey,JSON.stringify({conversationId:conversationId,visitorToken:visitorToken,name:savedName,email:savedEmail,expiresAt:Date.now()+30*24*60*60*1000}))}catch(e){}}
+  function persistState(){if(!conversationId||!visitorToken)return;try{localStorage.setItem(storageKey,JSON.stringify({conversationId:conversationId,visitorToken:visitorToken,name:savedName,email:savedEmail,expiresAt:Date.now()+30*24*60*60*1000}))}catch(e){}}
   function clearState(){conversationId='';visitorToken='';savedName='';savedEmail='';historyLoaded=false;lastSeen='';try{localStorage.removeItem(storageKey);sessionStorage.removeItem(legacyKey);localStorage.removeItem(legacyKey)}catch(e){}}
-  readState();
   var cfg=null,lastSeen='',timer=null,historyLoaded=false;
+  readState();
   function add(text,kind){var d=document.createElement('div');d.className='dr-msg '+(kind||'');d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
   function setError(text){note.textContent=text||'';note.className='dr-note'+(text?' dr-err':'')}
+  function recoverExpiredSession(message){
+    clearState();if(timer){clearInterval(timer);timer=null;}
+    msgs.replaceChildren();form.classList.remove('dr-compact');
+    fields.classList.toggle('dr-hidden',!(cfg&&(cfg.require_name||cfg.require_email)));
+    nameIn.required=!!(cfg&&cfg.require_name);emailIn.required=!!(cfg&&cfg.require_email);
+    ta.placeholder='How can we help?';if(message&&!ta.value)ta.value=message;
+    setError('This chat session expired. Your draft is still here. Send a new message to start again.');
+  }
   function compactComposer(){if(!conversationId)return;fields.classList.add('dr-hidden');nameIn.required=false;emailIn.required=false;form.classList.add('dr-compact');ta.placeholder='Type a message...'}
   async function loadConfig(){
     try{
@@ -52,12 +61,13 @@
     }catch(e){head.textContent=title;pre.textContent='Support is temporarily unavailable.';setError(e.message)}
   }
   async function sync(includeHistory){
-    if(!conversationId||document.hidden)return false;
+    if(!conversationId||!visitorToken||document.hidden)return false;
+    var syncConversation=conversationId;
     try{
-      var payload={widgetKey:key,conversationId:conversationId,visitorToken:visitorToken||undefined,after:includeHistory?null:(lastSeen||null)};
+      var payload={widgetKey:key,conversationId:syncConversation,visitorToken:visitorToken,after:includeHistory?null:(lastSeen||null)};
       if(includeHistory)payload.includeHistory=true;
       var r=await fetch(syncEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
-      var j=await r.json();if(!r.ok){if(r.status===403){clearState();setError('This chat session expired. Send a new message to start again.')}return false;}
+      var j=await r.json();if(conversationId!==syncConversation)return false;if(!r.ok){if(r.status===403&&(j.reset===true||j.error==='Conversation access denied'))recoverExpiredSession();return false;}
       var items=j.messages||[];
       if(includeHistory){msgs.innerHTML='';historyLoaded=true;lastSeen='';}
       items.forEach(function(m){
@@ -68,7 +78,7 @@
       return true;
     }catch(e){return false}
   }
-  function beginPolling(){if(timer)clearInterval(timer);timer=setInterval(function(){sync(false)},3000);sync(false)}
+  function beginPolling(){if(timer)clearInterval(timer);if(!conversationId||!visitorToken)return;timer=setInterval(function(){sync(false)},3000);sync(false)}
   btn.onclick=async function(){panel.classList.add('open');btn.style.display='none';btn.setAttribute('aria-expanded','true');ta.focus();if(conversationId){if(!historyLoaded)await sync(true);beginPolling()}};
   close.onclick=function(){panel.classList.remove('open');btn.style.display='block';btn.setAttribute('aria-expanded','false');if(timer){clearInterval(timer);timer=null}btn.focus()};
   sh.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&panel.classList.contains('open')){ev.preventDefault();close.click()}});
@@ -77,16 +87,20 @@
     var message=ta.value.trim();if(!message)return;
     if(cfg&&cfg.require_name&&!nameIn.value.trim()){setError('Please enter your name.');return}
     if(cfg&&cfg.require_email&&!emailIn.value.trim()){setError('Please enter your email.');return}
-    send.disabled=true;add(message,'me');ta.value='';
+    send.disabled=true;var pending=add(message,'me');ta.value='';
     savedName=nameIn.value.trim();savedEmail=emailIn.value.trim();
     try{
       var r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({widgetKey:key,message:message,conversationId:conversationId||undefined,visitorToken:visitorToken||undefined,visitorName:savedName||undefined,visitorEmail:savedEmail||undefined,locale:navigator.language||'en-GB'})});
-      var j=await r.json();if(!r.ok)throw new Error(j.error||'Could not send message');
-      if(j.conversationId){conversationId=j.conversationId;if(j.visitorToken)visitorToken=String(j.visitorToken);persistState();compactComposer()}
+      var j=await r.json();if(!r.ok){
+        // Never accept an invalid session or replay automatically. Preserve the visitor's draft.
+        if(r.status===403&&conversationId&&(j.reset===true||j.error==='Conversation access denied')){recoverExpiredSession(message);return;}
+        throw new Error(j.error||'Could not send message');
+      }
+      if(j.conversationId&&j.visitorToken){conversationId=j.conversationId;visitorToken=String(j.visitorToken);persistState();compactComposer()}
       var loaded=await sync(true);
       if(!loaded&&j.answer)add(j.answer,j.needsHuman?'sys':'');
       beginPolling();
-    }catch(e){add('Sorry, your message could not be sent. Please try again.','sys');setError(e.message)}
+    }catch(e){if(pending.isConnected)pending.remove();if(!ta.value)ta.value=message;setError('Your message could not be sent. Please try again.')}
     finally{send.disabled=false;ta.focus()}
   };
   btn.setAttribute('aria-expanded','false');
