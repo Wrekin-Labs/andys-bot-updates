@@ -1,7 +1,10 @@
 const { chromium } = require('playwright');
-const fs=require('fs'),assert=require('node:assert/strict');
+const fs=require('fs'),assert=require('node:assert/strict'),{createServer}=require('node:http');
 const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
 (async()=>{
+ const server=createServer((req,res)=>res.writeHead(404).end());
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+ const base='http://127.0.0.1:'+server.address().port;
  const browser=await chromium.launch({headless:true,...(process.env.DESKROUTE_CHROMIUM_PATH?{executablePath:process.env.DESKROUTE_CHROMIUM_PATH}:{})});
  let passed=0;
  try {
@@ -10,7 +13,7 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
    const context=await browser.newContext({viewport:{width,height:844},isMobile:width<500,hasTouch:width<500,deviceScaleFactor:1});
    await context.route('**/*',async route=>{
       const url=new URL(route.request().url());
-      assert.equal(url.hostname,'deskroute.test');
+      if(url.origin!==base)return route.abort();
       if(url.pathname==='/widget.js')return route.fulfill({contentType:'application/javascript',body:source});
       if(url.pathname==='/api'){
         if(route.request().method()==='GET')return route.fulfill({json:{display_name:'The Smash Room',welcome_message:'How can we help?',privacy_url:'/privacy',require_name:false,require_email:false,is_open:false,offline_message:'Closed for Christmas — reopening 4 January.'}});
@@ -20,10 +23,13 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
       }
       if(url.pathname==='/sync')return route.fulfill({json:{messages:route.request().postDataJSON().after?[]:messages}});
       if(url.pathname==='/privacy')return route.fulfill({body:'privacy',contentType:'text/plain'});
-      return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><button data-deskroute-open>Ask the Smash Room</button><script src="/widget.js" data-deskroute-key="synthetic-key" data-deskroute-title="The Smash Room" data-deskroute-endpoint="https://deskroute.test/api" data-deskroute-sync-endpoint="https://deskroute.test/sync" data-deskroute-experience="music" data-deskroute-launcher-label="Ask AI" data-deskroute-help-url="/contact"></script></body></html>'});
+      return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><button data-deskroute-open>Ask the Smash Room</button><script src="/widget.js" data-deskroute-key="synthetic-key" data-deskroute-title="The Smash Room" data-deskroute-endpoint="/api" data-deskroute-sync-endpoint="/sync" data-deskroute-experience="music" data-deskroute-launcher-label="Ask AI" data-deskroute-help-url="/contact"></script></body></html>'});
    });
    const page=await context.newPage();
-   await page.goto('https://deskroute.test/');
+   page.on('pageerror', e=>console.error('Widget fixture error:',e.message));
+   await page.goto(base+'/');
+   await page.locator('#deskroute-widget-host').waitFor({state:'attached'});
+   assert.equal(await page.locator('#deskroute-widget-host .dr-btn').getAttribute('aria-label'),'Open support chat — Ask AI');
    let launcher=page.getByRole('button',{name:'Open support chat — Ask AI',exact:true});
    await launcher.waitFor();
    await page.getByRole('button',{name:'Ask the Smash Room',exact:true}).click();
@@ -31,8 +37,8 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
    const panel=page.getByRole('dialog',{name:'Support chat'});
    const box=await panel.boundingBox();
    assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=844,JSON.stringify({width,box}));
-   assert.equal(await panel.getByRole('link',{name:'Privacy notice'}).getAttribute('href'),'https://deskroute.test/privacy');
-   assert.equal(await panel.getByRole('link',{name:'Contact the team'}).getAttribute('href'),'https://deskroute.test/contact');
+   assert.equal(await panel.getByRole('link',{name:'Privacy notice'}).getAttribute('href'),base+'/privacy');
+   assert.equal(await panel.getByRole('link',{name:'Contact the team'}).getAttribute('href'),base+'/contact');
    const prompts=panel.getByRole('button',{name:'Gift vouchers',exact:true});
    await prompts.click();
    const input=panel.getByRole('textbox',{name:'How can we help?',exact:true});
@@ -64,5 +70,5 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
    await context.close();
  }
  console.log(passed+' responsive synthetic browser flows passed; no live messages sent.');
- } finally {await browser.close()}
+ } finally {await browser.close();await new Promise(r=>server.close(r))}
 })().catch(e=>{console.error(e);process.exit(1)});
