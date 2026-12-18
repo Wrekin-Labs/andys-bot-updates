@@ -25,13 +25,13 @@ function assertInjected(sourceText,context){
  if(missing.length)throw new Error('widget-handler harness missing injections: '+missing.join(', '));
 }
 
-async function exercise(question,facts,{provider='absent',reply,datedFacts=[],knowledgeFacts=datedFacts,assigned=true,budgetAllowed=true,budgetResult=null,conversationTags=[],conversationPriority='normal',rawBody=null,explode=false,expectedStatus=200,legacyUnsecured=false,visitorRateCount=1,ipRateCount=1,globalRateCount=1,isOpen=null,subscription={plan_code:'beta',status:'beta',current_period_end:null}}={}){
+async function exercise(question,facts,{provider='absent',reply,datedFacts=[],knowledgeFacts=datedFacts,assigned=true,budgetAllowed=true,budgetResult=null,conversationTags=[],conversationPriority='normal',rawBody=null,explode=false,expectedStatus=200,legacyUnsecured=false,visitorRateCount=1,ipRateCount=1,globalRateCount=1,isOpen=null,subscription={plan_code:'beta',status:'beta',current_period_end:null},orgId='qa-org',brandId='qa-brand',aiMode='automatic',aiEnabled=true}={}){
  const writes=[],calls=[];let handler,providerCalls=0;
- const conversation={id:'qa-conversation',brand_id:'qa-brand',assigned_user_id:assigned?'qa-agent':null,tags:conversationTags,priority:conversationPriority,visitor_token_hash:legacyUnsecured?null:visitorTokenHash};
+ const conversation={id:'qa-conversation',brand_id:brandId,assigned_user_id:assigned?'qa-agent':null,tags:conversationTags,priority:conversationPriority,visitor_token_hash:legacyUnsecured?null:visitorTokenHash};
  const records={
   cxroute_knowledge_facts:knowledgeFacts,
-  cxroute_widget_configs:{id:'qa-widget',organisation_id:'qa-org',brand_id:'qa-brand',enabled:true,allowed_origins:['https://release.example'],offline_message:'We are closed right now. The team will reply when support reopens.'},
-  cxroute_channel_ai_policies:{enabled:true,mode:'automatic',min_confidence:.9},
+  cxroute_widget_configs:{id:'qa-widget',organisation_id:orgId,brand_id:brandId,enabled:true,allowed_origins:['https://release.example'],offline_message:'We are closed right now. The team will reply when support reopens.'},
+  cxroute_channel_ai_policies:{enabled:aiEnabled,mode:aiMode,min_confidence:.9},
   cxroute_settings:{monthly_ai_call_hard_limit:10000},
   cxroute_subscriptions:subscription,
   cxroute_conversations:conversation,
@@ -310,3 +310,306 @@ test('closed-hours human handoff uses the configured offline message',async()=>{
 });
 
 test('expired trial cannot continue serving website chat',async()=>{const expired={plan_code:'starter',status:'trialing',current_period_end:'2020-01-01T00:00:00.000Z'};const r=await exercise('Hello',[],{subscription:expired,expectedStatus:402});assert.equal(r.body.code,'subscription_required');});
+
+// Smash Room exact intent and answer integration checks: fake DB, no provider spend or live records.
+const smashOrg='4f71f52a-e0cd-4316-979c-437ef8ba5374',smashBrand='9fee5ad6-78bf-4006-a8ec-1593bb72607f';
+const smashFacts=[
+  [
+    "christmas_closure_2026",
+    "The Smash Room rehearsal rooms, music shop and repairs are closed for Christmas until Monday 4 January 2027, reopening at 4pm. Normal hours after reopening are Monday–Friday, 4pm–10pm; closed Saturday and Sunday. Digital gift vouchers can still be bought online. Enquiries may take longer to receive a reply."
+  ],
+  [
+    "rehearsal_rooms",
+    "Four fully equipped rehearsal rooms in Telford. Rooms include PA, up to four vocal microphones, drum shells and stands, guitar and bass amplifiers. Drummers bring their own cymbals. View rooms and equipment at https://www.thesmashroom.co.uk/rooms/."
+  ],
+  [
+    "rehearsal_booking_process",
+    "To request a rehearsal, use https://www.thesmashroom.co.uk/book-a-rehearsal/ and give your name/band, preferred date, start time and session length. Online self-service booking is not currently available. The team will confirm availability and the booking; an enquiry alone is not a confirmed reservation."
+  ],
+  [
+    "music_shop",
+    "Browse the music shop for guitar strings, amplifiers, pedals, cables and adaptors, drumsticks and accessories, vocal care, music accessories, used gear and CIC merchandise: https://www.thesmashroom.co.uk/merchandise/. Contact the shop for current item prices and availability."
+  ],
+  [
+    "music_shop_ordering",
+    "Choose an item and its options at https://www.thesmashroom.co.uk/merchandise/ and select Reserve/enquire. The team confirms current stock and price and arranges collection or delivery. Online product checkout is not currently available."
+  ],
+  [
+    "music_shop_delivery",
+    "The music shop lists UK delivery at £4.95 and free collection. Choose an item at https://www.thesmashroom.co.uk/merchandise/ and contact the shop to arrange your order and confirm delivery."
+  ],
+  [
+    "music_shop_stock",
+    "I cannot confirm live stock or the current price of a particular item here. Please check the catalogue at https://www.thesmashroom.co.uk/merchandise/ and send a Reserve/enquire request so the shop can confirm the item, price and availability before payment."
+  ],
+  [
+    "used_gear_part_exchange",
+    "For used gear, selling or part-exchange, use https://www.thesmashroom.co.uk/part-exchange/ with the make, model and condition of your equipment. The team assesses individual items and confirms any offer or trade-in value. Used listings include the condition of the item."
+  ],
+  [
+    "wellbeing_sessions",
+    "Smashroom Music & Wellbeing CIC is based at The Smash Room. It offers supportive group music, rehearsal, songwriting and recording activities to build confidence and connection. Visit https://www.thesmashroom.co.uk/smashroom-music-wellbeing-cic/ or https://smashroomwellbeing.co.uk/ to enquire about sessions, volunteering, eligibility and upcoming dates."
+  ],
+  [
+    "community_recognition",
+    "The Smashroom's community work has received Small Business Saturday nomination recognition through Shaun Davies. Read more at https://www.thesmashroom.co.uk/smashroom-music-wellbeing-cic/."
+  ],
+  [
+    "recording_bookings_status",
+    "Recording studio bookings are currently paused. View the studio page at https://www.thesmashroom.co.uk/studio/ or contact the team for updates."
+  ],
+  [
+    "gift_vouchers",
+    "Digital gift vouchers are available at https://www.thesmashroom.co.uk/gift-vouchers/ or directly at https://checkout.yourgift.cards/e0189317-a56c-4f26-8400-08de6acbef74?platform=Hosted. Values: £10, £20, £30, £50, £100 or custom. Valid 12 months from purchase; redeemable against rehearsal hire, music shop purchases and eligible repair services supplied directly by The Smash Room. Advance booking and availability apply to services; not exchangeable for cash."
+  ],
+  [
+    "amp_service_vouchers",
+    "Choose a £50, £100 or custom-value gift voucher towards valve (tube) or solid-state amplifier servicing. Servicing labour is quoted for the individual amplifier. Replacement valves, other components and additional repair work are quoted separately and not included in a service price. The recipient pays any amount beyond the voucher's value. Contact The Smash Room with the make, model and faults before booking. See https://www.thesmashroom.co.uk/gift-vouchers/#amp-service-vouchers."
+  ],
+  [
+    "electronic_repairs",
+    "The Smash Room offers specialist electronic repairs through Electronic Repairs UK, including guitar and bass amplifiers (valve and solid-state), mixers and active speakers. Visit https://www.electronicrepairsuk.com/ for repair enquiries. Individual repair costs and turnaround are confirmed by the team."
+  ],
+  [
+    "rehearsal_price_from_2026_11_01",
+    "Rehearsal room hire is £16 per hour, £32 for two hours and £48 for three hours."
+  ],
+  [
+    "rehearsal_booking_slots",
+    "Standard slots are 4–6pm, 5–8pm, 6–8pm, 7–10pm and 8–10pm, subject to availability."
+  ],
+  [
+    "rehearsal_evening_minimum",
+    "The minimum rehearsal booking is two hours."
+  ],
+  [
+    "rehearsal_payment_methods",
+    "Cash or card; one person pays."
+  ],
+  [
+    "cancellation_policy",
+    "Less than 24 hours notice or no-show: full session fee."
+  ],
+  [
+    "brand_your_band_programme",
+    "Brand Your Band offers funded rehearsal access and music business guidance via Kirklees College, subject to eligibility."
+  ],
+  [
+    "contact",
+    "Phone 01952 240406. Unit 47, Ketley Business Park, Telford."
+  ],
+  [
+    "founders",
+    "Established in Telford in 2009 by Andrew and Steven Eastment."
+  ]
+].map(([fact_key,fact_value])=>({id:fact_key,fact_key,fact_value,confidence:.99,organisation_id:smashOrg,brand_id:smashBrand,review_status:'approved',valid_from:null,valid_until:null}));
+const smashCases=[
+  [
+    "price",
+    "How much is a two-hour rehearsal?",
+    [
+      "rehearsal_price_from_2026_11_01"
+    ]
+  ],
+  [
+    "hour",
+    "How much is it per hour to rehearse?",
+    [
+      "rehearsal_price_from_2026_11_01"
+    ]
+  ],
+  [
+    "min",
+    "Can I book for one hour?",
+    [
+      "rehearsal_evening_minimum"
+    ]
+  ],
+  [
+    "book",
+    "How do I book a rehearsal room online?",
+    [
+      "rehearsal_booking_process"
+    ]
+  ],
+  [
+    "slot",
+    "What rehearsal sessions are available?",
+    [
+      "rehearsal_booking_slots"
+    ]
+  ],
+  [
+    "availability",
+    "Is a rehearsal room free tomorrow?",
+    []
+  ],
+  [
+    "closure",
+    "Are you closed for Christmas and when do you reopen?",
+    [
+      "christmas_closure_2026"
+    ]
+  ],
+  [
+    "mixed",
+    "What is the cost of a two-hour rehearsal and what date do you reopen after Christmas?",
+    [
+      "rehearsal_price_from_2026_11_01",
+      "christmas_closure_2026"
+    ]
+  ],
+  [
+    "weekend",
+    "Are you open on weekends?",
+    [
+      "christmas_closure_2026"
+    ]
+  ],
+  [
+    "pay",
+    "Can I pay by card for my rehearsal?",
+    [
+      "rehearsal_payment_methods"
+    ]
+  ],
+  [
+    "cancel",
+    "How much do I pay if I cancel with 12 hours notice?",
+    [
+      "cancellation_policy"
+    ]
+  ],
+  [
+    "shop",
+    "What do you sell in the music shop?",
+    [
+      "music_shop"
+    ]
+  ],
+  [
+    "stock",
+    "Do you have Ernie Ball Super Slinky strings in stock right now?",
+    [
+      "music_shop_stock"
+    ]
+  ],
+  [
+    "delivery",
+    "Can you post guitar strings to me and how much is delivery?",
+    [
+      "music_shop_delivery"
+    ]
+  ],
+  [
+    "order",
+    "How do I order guitar strings from your shop?",
+    [
+      "music_shop_ordering"
+    ]
+  ],
+  [
+    "used",
+    "Can I trade in or sell my amplifier?",
+    [
+      "used_gear_part_exchange"
+    ]
+  ],
+  [
+    "gift",
+    "Can I buy a gift voucher online while you are closed?",
+    [
+      "gift_vouchers",
+      "christmas_closure_2026"
+    ]
+  ],
+  [
+    "ampgift",
+    "Does an amp servicing gift voucher include new valves?",
+    [
+      "amp_service_vouchers"
+    ]
+  ],
+  [
+    "repairs",
+    "Do you repair guitar amplifiers and PA mixers?",
+    [
+      "electronic_repairs"
+    ]
+  ],
+  [
+    "record",
+    "Can I book the recording studio?",
+    [
+      "recording_bookings_status"
+    ]
+  ],
+  [
+    "wellbeing",
+    "Do you run music and wellbeing sessions?",
+    [
+      "wellbeing_sessions"
+    ]
+  ],
+  [
+    "brand",
+    "What is Brand Your Band?",
+    [
+      "brand_your_band_programme"
+    ]
+  ],
+  [
+    "contact",
+    "Where are you and what is your telephone number?",
+    [
+      "contact"
+    ]
+  ],
+  [
+    "unknown",
+    "Do you sell a Fender Player Stratocaster for £499?",
+    [
+      "music_shop_stock"
+    ]
+  ]
+];
+const smashOptions={orgId:smashOrg,brandId:smashBrand,knowledgeFacts:smashFacts};
+const irrelevant={...price,relevance:.99};
+for(const [id,question,keys] of smashCases){
+ test('Smash Room customer QA: '+id,async()=>{
+  const r=await exercise(question,[irrelevant],smashOptions);
+  assert.equal(r.body.needsHuman,keys.length===0);
+  if(keys.length){
+   assert.equal(r.body.answer,keys.map(key=>smashFacts.find(f=>f.fact_key===key).fact_value).join('\n\n'));
+   const event=r.writes.find(w=>w.table==='cxroute_ai_events');
+   assert.deepEqual(Array.from(event?.body?.used_fact_ids||[]),keys);
+  }else assert.notEqual(r.body.answer,irrelevant.fact_value);
+  assert.equal(r.providerCalls,0);
+ });
+}
+for(const [label,mutate] of [
+ ['expired',f=>({...f,valid_until:new Date(Date.now()-1000).toISOString()})],
+ ['future',f=>({...f,valid_from:new Date(Date.now()+86400000).toISOString()})],
+ ['unapproved',f=>({...f,review_status:'pending'})],
+ ['other brand',f=>({...f,brand_id:'different-brand'})],
+ ['low confidence',f=>({...f,confidence:.4})]
+]){
+ test('Smash Room refuses '+label+' delivery facts',async()=>{
+  const knowledgeFacts=smashFacts.map(f=>f.fact_key==='music_shop_delivery'?mutate(f):f);
+  const r=await exercise('How much is guitar string delivery?',[irrelevant],{...smashOptions,knowledgeFacts});
+  assert.equal(r.body.needsHuman,true);assert.notEqual(r.body.answer,irrelevant.fact_value);
+ });
+}
+test('Smash Room conflicting prices require human review',async()=>{
+ const knowledgeFacts=[...smashFacts,{...smashFacts.find(f=>f.fact_key==='rehearsal_price_from_2026_11_01'),id:'conflict',fact_value:'£18 per hour'}];
+ const r=await exercise('How much is a rehearsal?',[irrelevant],{...smashOptions,knowledgeFacts});assert.equal(r.body.needsHuman,true);
+});
+test('Smash Room no false auto-answer to unrecognized question',async()=>{
+ const r=await exercise('What is the exact doorway width?',[irrelevant],smashOptions);assert.equal(r.body.needsHuman,true);assert.notEqual(r.body.answer,irrelevant.fact_value);
+});
+test('Smash Room approve mode does not auto-send routed facts',async()=>{
+ const r=await exercise('What is guitar string delivery?',[irrelevant],{...smashOptions,aiMode:'approve'});assert.equal(r.body.needsHuman,true);
+});
+test('Smash Room disabled AI does not auto-send routed facts',async()=>{
+ const r=await exercise('What is guitar string delivery?',[irrelevant],{...smashOptions,aiEnabled:false});assert.equal(r.body.needsHuman,true);
+});
