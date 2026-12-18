@@ -24,6 +24,11 @@ version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['versi
 version_dir = out / 'widget' / version
 version_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root / 'widget/deskroute-widget.js', version_dir / 'deskroute-widget.js')
+# Release the session-recovery widget on a new immutable asset path.
+# Keep the existing rc.2 path available for sites not yet upgraded.
+session_fix_dir = out / 'widget' / '6.1.0-rc.3'
+session_fix_dir.mkdir(parents=True, exist_ok=True)
+shutil.copy2(root / 'widget/deskroute-widget.js', session_fix_dir / 'deskroute-widget.js')
 shutil.copy2(root / 'widget/deskroute-loader.js', out / 'deskroute-widget.js')
 
 p = qa / 'app.js'
