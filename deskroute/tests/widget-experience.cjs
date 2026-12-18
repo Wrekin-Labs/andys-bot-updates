@@ -14,7 +14,7 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
    await context.route('**/*',async route=>{
       const url=new URL(route.request().url());
       if(url.origin!==base)return route.abort();
-      if(url.pathname==='/widget.js')return route.fulfill({contentType:'application/javascript',body:source});
+      if(url.pathname==='/widget.js')return route.fulfill({contentType:'application/javascript; charset=utf-8',body:source});
       if(url.pathname==='/api'){
         if(route.request().method()==='GET')return route.fulfill({json:{display_name:'The Smash Room',welcome_message:'How can we help?',privacy_url:'/privacy',require_name:false,require_email:false,is_open:false,offline_message:'Closed for Christmas — reopening 4 January.'}});
         posts++;const d=route.request().postDataJSON();
@@ -23,7 +23,7 @@ const source=fs.readFileSync(__dirname+'/../widget/deskroute-widget.js','utf8');
       }
       if(url.pathname==='/sync')return route.fulfill({json:{messages:route.request().postDataJSON().after?[]:messages}});
       if(url.pathname==='/privacy')return route.fulfill({body:'privacy',contentType:'text/plain'});
-      return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><button data-deskroute-open>Ask the Smash Room</button><script src="/widget.js" data-deskroute-key="synthetic-key" data-deskroute-title="The Smash Room" data-deskroute-endpoint="/api" data-deskroute-sync-endpoint="/sync" data-deskroute-experience="music" data-deskroute-launcher-label="Ask AI" data-deskroute-help-url="/contact"></script></body></html>'});
+      return route.fulfill({contentType:'text/html; charset=utf-8',body:'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><button data-deskroute-open>Ask the Smash Room</button><script src="/widget.js" data-deskroute-key="synthetic-key" data-deskroute-title="The Smash Room" data-deskroute-endpoint="/api" data-deskroute-sync-endpoint="/sync" data-deskroute-experience="music" data-deskroute-launcher-label="Ask AI" data-deskroute-help-url="/contact"></script></body></html>'});
    });
    const page=await context.newPage();
    page.on('pageerror', e=>console.error('Widget fixture error:',e.message));
