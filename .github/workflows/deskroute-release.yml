@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   source-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,7 +33,7 @@ jobs:
       - run: python deskroute/scripts/build_preview.py
       - run: npm ci --prefix deskroute
       - run: cd deskroute && npx playwright install --with-deps chromium
-      - run: node deskroute/tests/browser.mjs
+      - run: npm --prefix deskroute run test:browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:

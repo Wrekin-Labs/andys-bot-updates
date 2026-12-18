@@ -324,6 +324,87 @@ async function fallbackApprovedFacts(admin:any,config:any,question:string){
   return {data:rows,error:null};
 }
 
+// Smash Room-only intent routing. Exact approved keys prevent unrelated prices,
+// incomplete compound answers, and unsupported stock/booking claims.
+function smashroomRoute(question:string):string[][]{
+  const q=question.toLowerCase().replace(/[\u2010-\u2015]/g,"-");
+  const groups:string[][]=[];
+  const add=(...keys:string[])=>{if(!groups.some(g=>g[0]===keys[0]))groups.push(keys);};
+  const gift=/\b(?:gift|voucher|vouchers|giftcard|gift card)\b/.test(q);
+  const amp=/\b(?:amp|amps|amplifier|amplifiers|valve|valves|tube|tubes)\b/.test(q);
+  const repair=/\b(?:repair|repairs|repairing|fix|servicing|service|services|diagnostic|fault|faulty)\b/.test(q);
+  const recording=/\b(?:recording|record|studio session)\b/.test(q);
+  const wellbeing=/\b(?:wellbeing|well-being|cic|community music|mental health|songwriting|workshops?|volunteering)\b/.test(q);
+  const used=/\b(?:part.ex(?:change)?|trade.in|trade|second.hand|used gear|sell my|buy my)\b/.test(q);
+  const stock=/\b(?:in stock|stock|availability|available now|have you got|do you have|have any|got any|how much is a|how much are|price of|do you sell (?:a|an)|can i buy (?:a|an))\b/.test(q);
+  const product=/\b(?:strings?|guitars?|pedals?|cables?|drumsticks?|sticks?|accessories|ernie ball|fender|marshall|slinky|yamaha|amplifiers?|amps?|gear|bass|plectrums?|microphones?|keyboards?|picks?)\b/.test(q);
+  const shop=/\b(?:shop|merchandise|retail|catalogue|products?|delivery|postage|shipping|dispatch|collection|reserve|order)\b/.test(q)||product;
+  const rehearsal=/\b(?:rehearse|rehearsing|rehearsals?|practice|practise|rooms?|session|slots?)\b/.test(q);
+  const hour=/\b(?:hours?|hrs?|hourly)\b/.test(q);
+  const book=/\b(?:book|booking|bookings|reserve|reservation)\b/.test(q);
+  const money=/\b(?:price|prices|pricing|cost|costs|charge|charges|rate|rates|how much|per hour|hourly|fee|fees)\b/.test(q);
+  const closing=/\b(?:christmas|xmas|reopen|reopening|closed|closing|holiday|opening|open|weekend|weekends|saturday|sunday|what time|opening hours)\b/.test(q);
+  const contact=/\b(?:address|postcode|phone|telephone|email|contact|location|where are you|directions|find you)\b/.test(q);
+  const brand=/\bbrand your band\b/.test(q);
+  // Personal/access/technical or exact availability questions are not generic FAQs.
+  if(/\b(?:wheelchair|disabled access|doorway|dimensions|parking|stairs|lift|accessible|accessibility|guarantee|refund|complaint|emergency)\b/.test(q))return [];
+  if(/\b(?:cancel|cancelling|cancellation|no.show)\b/.test(q))add("cancellation_policy");
+  if(gift){
+    if(amp||repair)add("amp_service_vouchers");
+    else add("gift_vouchers");
+  }
+  if(recording&&!wellbeing&&!brand)add("recording_bookings_status");
+  if(brand)add("brand_your_band_programme");
+  if(wellbeing&&!brand)add("wellbeing_sessions");
+  if(/\b(?:award|awards|recognition|nominated|nomination|small business saturday)\b/.test(q))add("community_recognition");
+  if(/\b(?:founder|founders|founded|established|set up|started the smash room)\b/.test(q))add("founders");
+  if(used&&!gift)add("used_gear_part_exchange");
+  if(repair&&!gift&&!wellbeing)add("electronic_repairs");
+  if(!gift&&!repair&&!used&&!recording&&!wellbeing&&!brand){
+    if(/\b(?:delivery|deliver|post|postage|shipping|ship|collect|collection)\b/.test(q)&&shop)add("music_shop_delivery");
+    if(/\b(?:order|reserve|purchase|checkout|buy|enquire)\b/.test(q)&&shop&&!rehearsal&&!stock)add("music_shop_ordering");
+    if(shop&&!rehearsal&&(stock||money&&!/\b(?:delivery|postage|shipping)\b/.test(q)||/\b(?:do you sell|do you have)\b/.test(q)&&/\b£\d|\b(?:fender|ernie ball|marshall|yamaha|slinky)\b/.test(q)))add("music_shop_stock");
+    if(shop&&!rehearsal&&!groups.length)add("music_shop");
+  }
+  const rehearsalSubject=rehearsal||(!shop&&!repair&&!wellbeing&&!recording&&!brand&&!gift&&(book||hour));
+  if(rehearsalSubject&&!recording&&!wellbeing&&!brand&&!used&&(!gift||rehearsal)&&(!repair||rehearsal)){
+    if(money&&!/\b(?:cancel|cancellation|deposit|delivery|postage)\b/.test(q))add("rehearsal_price_from_2026_11_01","rehearsal_price_current");
+    if(/\b(?:minimum|min|one.hour|1.hour|single hour|shortest|at least)\b/.test(q))add("rehearsal_evening_minimum");
+    if(/\b(?:slots?|sessions? (?:are )?available|session times|start times|what times)\b/.test(q))add("rehearsal_booking_slots");
+    if(/\b(?:pay|payment|cash|card)\b/.test(q)&&!/\b(?:cancel|cancellation)\b/.test(q))add("rehearsal_payment_methods");
+    if(book&&!/\b(?:minimum|min|one.hour|1.hour|single hour|shortest|cancel|cancelling|cancellation)\b/.test(q))add("rehearsal_booking_process");
+    if(/\b(?:equipment|equipped|included|cymbals?|drum kit|gear|microphones?|pa|how many rooms|what rooms)\b/.test(q))add("rehearsal_rooms");
+    if(!groups.length&&/\b(?:rehearsal rooms?|practice rooms?)\b/.test(q)&&!/\b(?:free|availability|available|space)\b/.test(q))add("rehearsal_rooms");
+  }
+  if(closing)add("christmas_closure_2026","opening_hours_from_2027_01_04","opening_hours");
+  if(contact)add("contact");
+  return groups;
+}
+async function smashroomApprovedRoute(admin:any,config:any,groups:string[][],minConfidence:number){
+  const result=await admin.from("cxroute_knowledge_facts")
+    .select("id,organisation_id,brand_id,review_status,fact_key,fact_value,category,confidence,valid_from,valid_until")
+    .eq("organisation_id",config.organisation_id).eq("brand_id",config.brand_id)
+    .eq("review_status","approved").limit(201);
+  if(result.error)return {data:[],error:result.error};
+  if(!Array.isArray(result.data)||result.data.length>200)return {data:[],error:null};
+  const now=Date.now();
+  const rows=result.data.filter((row:any)=>row.organisation_id===config.organisation_id&&
+    row.brand_id===config.brand_id&&row.review_status==="approved"&&
+    (row.valid_from==null||Date.parse(String(row.valid_from))<=now)&&
+    (row.valid_until==null||Date.parse(String(row.valid_until))>now));
+  const selected:any[]=[];
+  for(const group of groups){
+    const current=rows.filter((r:any)=>group.includes(r.fact_key));
+    // Missing, conflicting, stale, unsafe or low-confidence information: hand off.
+    if(current.length!==1||!directFactIsCustomerSafe(current[0])||
+      !String(current[0].fact_value||"").trim()||!(Number(current[0].confidence)>=Math.max(0.9,minConfidence)))
+      return {data:[],error:null};
+    // Relevance 1 represents an exact intent-key match, not a lexical-search score.
+    selected.push({...current[0],relevance:1});
+  }
+  return {data:selected,error:null};
+}
+
 Deno.serve(async(req:Request)=>{
   const origin=req.headers.get("origin")||"*";
 
@@ -755,6 +836,11 @@ Deno.serve(async(req:Request)=>{
     let searchError:any=null;
     const dateContext=questionDate(message);
     let datedSearchIncomplete=false;
+    const smashroomScoped=config.organisation_id==="4f71f52a-e0cd-4316-979c-437ef8ba5374"&&
+      config.brand_id==="9fee5ad6-78bf-4006-a8ec-1593bb72607f";
+    const routedGroups=smashroomScoped&&!detectedSensitiveTopic&&!dateContext.date&&!dateContext.requiresHuman
+      ?smashroomRoute(message):[];
+    let routedComplete=false;
 
     if(detectedSensitiveTopic){
       matches=[];
@@ -766,6 +852,11 @@ Deno.serve(async(req:Request)=>{
     }else if(dateContext.requiresHuman){
       // Do not propose today's facts for an ambiguous or unsupported date.
       matches=[];
+    }else if(routedGroups.length){
+      const result=await smashroomApprovedRoute(admin,config,routedGroups,minConfidence);
+      matches=result.data;
+      searchError=result.error;
+      routedComplete=matches.length===routedGroups.length;
     }else if(config.brand_id){
       const result=await admin.rpc(
         "cxroute_search_approved_facts_brand",
@@ -814,6 +905,7 @@ Deno.serve(async(req:Request)=>{
 
     if(
       !matches.length&&
+      !routedGroups.length&&
       config.brand_id&&
       !dateContext.date&&
       !dateContext.requiresHuman
@@ -1035,7 +1127,7 @@ Deno.serve(async(req:Request)=>{
     let aiBudgetReserved=false;
     let aiBudgetReason:string|null=null;
 
-    if(evidence.length&&aiEnabled&&!sensitive&&!globalAiSuppressed&&Deno.env.get("OPENAI_API_KEY")){
+    if(evidence.length&&aiEnabled&&!sensitive&&!routedComplete&&!globalAiSuppressed&&Deno.env.get("OPENAI_API_KEY")){
       try{
         const reservation=await admin.rpc(
           "cxroute_reserve_ai_call_v2",
@@ -1071,7 +1163,7 @@ Deno.serve(async(req:Request)=>{
 
     if(sensitive&&!llmError)llmError="sensitive_topic";
     if(globalAiSuppressed&&!sensitive&&!llmError)llmError="global_rate_guard";
-    if(!llm&&!llmError)llmError=datedSearchIncomplete?"dated_knowledge_incomplete":dateContext.requiresHuman?"dated_answer_requires_review":"grounding_not_available";
+    if(!llm&&!llmError&&!routedComplete)llmError=datedSearchIncomplete?"dated_knowledge_incomplete":dateContext.requiresHuman?"dated_answer_requires_review":"grounding_not_available";
     const usedModelEvidence=llm
       ?evidence.filter((fact:Evidence)=>llm.used_fact_ids.includes(fact.id))
       :[];
@@ -1085,10 +1177,9 @@ Deno.serve(async(req:Request)=>{
       !dateContext.requiresHuman&&
       aiMode==="automatic"&&
       !llm&&
-      Boolean(best)&&
-      directFactIsCustomerSafe(best)&&
-      factConfidence>=Math.max(0.9,minConfidence)&&
-      relevance>=0.55;
+      (smashroomScoped
+        ?(routedComplete&&aiEnabled&&!globalAiSuppressed&&evidence.length===routedGroups.length)
+        :(Boolean(best)&&directFactIsCustomerSafe(best)&&factConfidence>=Math.max(0.9,minConfidence)&&relevance>=0.55));
     const automaticAllowed=modelAutomaticAllowed||directAutomaticAllowed;
 
     let answer="";
@@ -1115,12 +1206,14 @@ Deno.serve(async(req:Request)=>{
     }else if(automaticAllowed){
       answer=String(
         llm?.answer||
-        best?.fact_value||
+        (smashroomScoped&&routedComplete?evidence.map(f=>f.fact_value).join("\n\n"):best?.fact_value)||
         ""
       );
       usedFactIds=
         llm?.used_fact_ids?.length
           ?llm.used_fact_ids
+          :smashroomScoped&&routedComplete
+            ?evidence.map(f=>f.id)
           :best
             ?[best.id]
             :[];
