@@ -27,6 +27,10 @@
   while(wrap.firstChild)sh.appendChild(wrap.firstChild);
   var btn=sh.querySelector('.dr-btn'),panel=sh.querySelector('.dr-panel'),close=sh.querySelector('.dr-close'),head=sh.querySelector('.dr-title'),pre=sh.querySelector('.dr-pre'),msgs=sh.querySelector('.dr-msgs'),form=sh.querySelector('.dr-form'),fields=sh.querySelector('.dr-fields'),nameIn=sh.querySelector('.dr-name'),emailIn=sh.querySelector('.dr-email'),ta=sh.querySelector('.dr-ta'),send=sh.querySelector('.dr-send'),note=sh.querySelector('.dr-note');
   var privacy=sh.querySelector('.dr-privacy'),lastTrigger=null;
+  var clearButton=document.createElement('button');clearButton.type='button';clearButton.className='dr-clear dr-hidden';clearButton.textContent='Clear chat on this device';form.appendChild(clearButton);
+  var clearConfirm=false;
+  var supportLink=document.createElement('a');supportLink.className='dr-human dr-hidden';supportLink.textContent='Contact the team';supportLink.rel='noopener noreferrer';
+  var style=sh.querySelector('style');style.textContent+='.dr-author{display:block;font:700 11px/1.35 system-ui;color:#b6c8dc;margin-bottom:3px}.dr-body{display:block}.dr-clear,.dr-human{font:650 12px/1.4 system-ui;color:#b9d4fb;background:transparent;border:0;text-decoration:underline;min-height:44px;text-align:left;padding:7px 2px;cursor:pointer}.dr-clear{grid-column:1/-1}.dr-human{display:inline-flex;align-items:center;margin-top:2px}.dr-clear:focus-visible,.dr-human:focus-visible{outline:2px solid #78a6ff;outline-offset:2px}.dr-prompt{min-height:48px}';
   sh.querySelector('.dr-label').textContent=launcherLabel;
   btn.setAttribute('aria-label','Open support chat — '+launcherLabel);
   if(music){btn.classList.add('dr-music');panel.classList.add('dr-music')}
@@ -36,7 +40,15 @@
   var introCopy=document.createElement('p');introCopy.textContent='Choose a question or write your own. Our team can follow up when needed.';intro.appendChild(introCopy);
   var promptGrid=document.createElement('div');promptGrid.className='dr-prompts';promptGrid.setAttribute('aria-label','Suggested questions');intro.appendChild(promptGrid);
   suggested.forEach(function(p){var suggest=document.createElement('button');suggest.type='button';suggest.className='dr-prompt';suggest.textContent=p[0];suggest.addEventListener('click',function(){ta.value=p[1];ta.focus()});promptGrid.appendChild(suggest)});
-  msgs.appendChild(intro);
+  intro.appendChild(supportLink);msgs.appendChild(intro);
+  var helpURL=safePrivacy(script.getAttribute('data-deskroute-help-url'));
+  if(helpURL){supportLink.href=helpURL;supportLink.classList.remove('dr-hidden')}
+  function resetConfirm(){clearConfirm=false;clearButton.textContent='Clear chat on this device'}
+  clearButton.addEventListener('click',function(){
+    if(send.disabled)return;
+    if(!clearConfirm){clearConfirm=true;clearButton.textContent='Confirm clear on this device';note.className='dr-note';note.textContent='This removes the chat from this browser, not the team’s records. Click again to confirm.';return}
+    if(timer){clearInterval(timer);timer=null}clearState();msgs.replaceChildren();showIntro(true);nameIn.value='';emailIn.value='';ta.value='';fields.classList.toggle('dr-hidden',!(cfg&&(cfg.require_name||cfg.require_email)));nameIn.required=!!(cfg&&cfg.require_name);emailIn.required=!!(cfg&&cfg.require_email);form.classList.remove('dr-compact');ta.placeholder='How can we help?';clearButton.classList.add('dr-hidden');resetConfirm();note.className='dr-note';note.textContent='Chat cleared on this device. Start a new conversation whenever you’re ready.';panel.focus();
+  });
   function showIntro(show){intro.hidden=!show;if(show&&!intro.isConnected)msgs.prepend(intro)}
   function safePrivacy(value){try{var url=new URL(String(value||''),location.href);return /^https?:$/.test(url.protocol)&&String(value||'').trim()?url.href:''}catch(e){return ''}}
   var storageKey='deskroute-state-'+key,legacyKey='deskroute-conversation-'+key;
@@ -53,13 +65,13 @@
     }catch(e){}
     try{conversationId=sessionStorage.getItem(legacyKey)||localStorage.getItem(legacyKey)||'';savedName=sessionStorage.getItem('deskroute-name-'+key)||'';savedEmail=sessionStorage.getItem('deskroute-email-'+key)||''}catch(e){}
   }
-  function persistState(){if(!conversationId)return;try{localStorage.setItem(storageKey,JSON.stringify({conversationId:conversationId,visitorToken:visitorToken,name:savedName,email:savedEmail,expiresAt:Date.now()+30*24*60*60*1000}))}catch(e){}}
-  function clearState(){conversationId='';visitorToken='';savedName='';savedEmail='';historyLoaded=false;lastSeen='';try{localStorage.removeItem(storageKey);sessionStorage.removeItem(legacyKey);localStorage.removeItem(legacyKey)}catch(e){}}
-  readState();showIntro(!conversationId);
+  function persistState(){if(!conversationId)return;try{localStorage.setItem(storageKey,JSON.stringify({conversationId:conversationId,visitorToken:visitorToken,expiresAt:Date.now()+30*24*60*60*1000}))}catch(e){}}
+  function clearState(){conversationId='';visitorToken='';savedName='';savedEmail='';historyLoaded=false;lastSeen='';try{localStorage.removeItem(storageKey);sessionStorage.removeItem(legacyKey);localStorage.removeItem(legacyKey);sessionStorage.removeItem('deskroute-name-'+key);sessionStorage.removeItem('deskroute-email-'+key);localStorage.removeItem('deskroute-name-'+key);localStorage.removeItem('deskroute-email-'+key)}catch(e){}}
+  readState();showIntro(!conversationId);if(conversationId)clearButton.classList.remove('dr-hidden');
   var cfg=null,lastSeen='',timer=null,historyLoaded=false;
-  function add(text,kind){var d=document.createElement('div');d.className='dr-msg '+(kind||'');d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
+  function add(text,kind,author){var d=document.createElement('div');d.className='dr-msg '+(kind||'');var label=document.createElement('span');label.className='dr-author';label.textContent=author||(kind==='me'?'You':kind==='sys'?'Automatic update':'Digital assistant');var body=document.createElement('span');body.className='dr-body';body.textContent=text;d.appendChild(label);d.appendChild(body);msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
   function setError(text){note.textContent=text||'';note.className='dr-note'+(text?' dr-err':'')}
-  function compactComposer(){if(!conversationId)return;showIntro(false);fields.classList.add('dr-hidden');nameIn.required=false;emailIn.required=false;form.classList.add('dr-compact');ta.placeholder='Type a message...'}
+  function compactComposer(){if(!conversationId)return;showIntro(false);clearButton.classList.remove('dr-hidden');fields.classList.add('dr-hidden');nameIn.required=false;emailIn.required=false;form.classList.add('dr-compact');ta.placeholder='Type a message...'}
   async function loadConfig(){
     try{
       var r=await fetch(endpoint+'?key='+encodeURIComponent(key)+'&lang='+encodeURIComponent(navigator.language||'en-GB'));
@@ -75,16 +87,17 @@
   }
   async function sync(includeHistory){
     if(!conversationId||document.hidden)return false;
+    var syncConversation=conversationId;
     try{
-      var payload={widgetKey:key,conversationId:conversationId,visitorToken:visitorToken||undefined,after:includeHistory?null:(lastSeen||null)};
+      var payload={widgetKey:key,conversationId:syncConversation,visitorToken:visitorToken||undefined,after:includeHistory?null:(lastSeen||null)};
       if(includeHistory)payload.includeHistory=true;
       var r=await fetch(syncEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
-      var j=await r.json();if(!r.ok){if(r.status===403){clearState();showIntro(true);fields.classList.toggle('dr-hidden',!(cfg&&(cfg.require_name||cfg.require_email)));nameIn.required=!!(cfg&&cfg.require_name);emailIn.required=!!(cfg&&cfg.require_email);form.classList.remove('dr-compact');setError('This chat session expired. Send a new message to start again.')}return false;}
+      var j=await r.json();if(conversationId!==syncConversation)return false;if(!r.ok){if(r.status===403){clearState();clearButton.classList.add('dr-hidden');resetConfirm();showIntro(true);fields.classList.toggle('dr-hidden',!(cfg&&(cfg.require_name||cfg.require_email)));nameIn.required=!!(cfg&&cfg.require_name);emailIn.required=!!(cfg&&cfg.require_email);form.classList.remove('dr-compact');setError('This chat session expired. Send a new message to start again.')}return false;}
       var items=j.messages||[];
       if(includeHistory){msgs.replaceChildren();historyLoaded=true;lastSeen='';}
       items.forEach(function(m){
         var kind=m.direction==='inbound'?'me':((m.author_type==='agent'||m.author_type==='ai')?'':'sys');
-        add(m.body,kind);
+        add(m.body,kind,m.direction==='inbound'?'You':m.author_type==='agent'?'The team':m.author_type==='ai'?'Digital assistant':'Automatic update');
         if(m.created_at)lastSeen=m.created_at;
       });
       return true;
@@ -100,10 +113,10 @@
   }
   btn.onclick=function(){openPanel(btn)};
   document.addEventListener('click',function(ev){var trigger=ev.target instanceof Element?ev.target.closest('[data-deskroute-open]'):null;if(!trigger||trigger.matches('[disabled],[aria-disabled="true"]'))return;ev.preventDefault();openPanel(trigger)});
-  close.onclick=function(){panel.classList.remove('open');btn.style.display='flex';btn.setAttribute('aria-expanded','false');if(lastTrigger&&lastTrigger!==btn)lastTrigger.setAttribute('aria-expanded','false');if(timer){clearInterval(timer);timer=null}var target=lastTrigger&&lastTrigger.isConnected?lastTrigger:btn;target.focus();lastTrigger=null};
+  close.onclick=function(){resetConfirm();panel.classList.remove('open');btn.style.display='flex';btn.setAttribute('aria-expanded','false');if(lastTrigger&&lastTrigger!==btn)lastTrigger.setAttribute('aria-expanded','false');if(timer){clearInterval(timer);timer=null}var target=lastTrigger&&lastTrigger.isConnected?lastTrigger:btn;target.focus();lastTrigger=null};
   sh.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&panel.classList.contains('open')){ev.preventDefault();close.click()}});
   form.onsubmit=async function(ev){
-    ev.preventDefault();if(send.disabled)return;setError('');
+    ev.preventDefault();if(send.disabled)return;resetConfirm();setError('');
     var message=ta.value.trim();if(!message)return;
     if(cfg&&cfg.require_name&&!nameIn.value.trim()){setError('Please enter your name.');return}
     if(cfg&&cfg.require_email&&!emailIn.value.trim()){setError('Please enter your email.');return}
