@@ -1,5 +1,4 @@
 from pathlib import Path
-import json
 import shutil
 
 root = Path(__file__).resolve().parents[1]
@@ -20,15 +19,16 @@ shutil.copy2(root / 'tests/fixture-api.js', qa / 'api.js')
 shutil.copy2(root / 'tests/widget.html', qa / 'widget.html')
 shutil.copy2(root / 'widget/deskroute-widget.js', qa / 'widget.js')
 
-version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
+# Preserve bytes previously served at the old version URLs.
+legacy_widget = root / 'widget/releases/6.1.0-rc.3.js'
+for previous_version in ('6.1.0-rc.2', '6.1.0-rc.3'):
+    previous_dir = out / 'widget' / previous_version
+    previous_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(legacy_widget, previous_dir / 'deskroute-widget.js')
+version = '6.1.0-rc.4'
 version_dir = out / 'widget' / version
 version_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root / 'widget/deskroute-widget.js', version_dir / 'deskroute-widget.js')
-# Release the session-recovery widget on a new immutable asset path.
-# Keep the existing rc.2 path available for sites not yet upgraded.
-session_fix_dir = out / 'widget' / '6.1.0-rc.3'
-session_fix_dir.mkdir(parents=True, exist_ok=True)
-shutil.copy2(root / 'widget/deskroute-widget.js', session_fix_dir / 'deskroute-widget.js')
 shutil.copy2(root / 'widget/deskroute-loader.js', out / 'deskroute-widget.js')
 
 p = qa / 'app.js'
