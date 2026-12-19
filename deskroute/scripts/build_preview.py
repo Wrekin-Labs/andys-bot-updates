@@ -25,7 +25,10 @@ for previous_version in ('6.1.0-rc.2', '6.1.0-rc.3'):
     previous_dir = out / 'widget' / previous_version
     previous_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(legacy_widget, previous_dir / 'deskroute-widget.js')
-version = '6.1.0-rc.4'
+rc4_dir = out / 'widget' / '6.1.0-rc.4'
+rc4_dir.mkdir(parents=True, exist_ok=True)
+shutil.copy2(root / 'widget/releases/6.1.0-rc.4.js', rc4_dir / 'deskroute-widget.js')
+version = '6.1.0-rc.5'
 version_dir = out / 'widget' / version
 version_dir.mkdir(parents=True, exist_ok=True)
 shutil.copy2(root / 'widget/deskroute-widget.js', version_dir / 'deskroute-widget.js')
