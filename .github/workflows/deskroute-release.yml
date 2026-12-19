@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   source-checks:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,8 +32,18 @@ jobs:
       - run: python deskroute/scripts/check_links.py
       - run: python deskroute/scripts/build_preview.py
       - run: npm ci --prefix deskroute
-      - run: cd deskroute && npx playwright install --with-deps chromium
-      - run: node deskroute/tests/browser.mjs
+      - name: Install supported Playwright Chromium
+        id: install_browser
+        run: cd deskroute && npx playwright install --with-deps chromium
+      - name: Phone and tablet widget regression
+        if: ${{ always() && steps.install_browser.outcome == 'success' }}
+        run: node deskroute/tests/mobile-widget.cjs
+      - name: Public Smashroom responsive smoke checks
+        if: ${{ always() && steps.install_browser.outcome == 'success' }}
+        run: node deskroute/tests/smashroom-live-mobile.cjs
+      - name: Existing full browser regression
+        if: ${{ always() && steps.install_browser.outcome == 'success' }}
+        run: node deskroute/tests/browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
