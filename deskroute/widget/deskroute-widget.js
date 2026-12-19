@@ -5,7 +5,7 @@
   var title=script.getAttribute('data-deskroute-title')||script.getAttribute('data-cxroute-title')||'Support';
   var endpoint=script.getAttribute('data-deskroute-endpoint')||script.getAttribute('data-cxroute-endpoint')||'https://dbhwjzznwhukoogjewfl.supabase.co/functions/v1/cxroute-widget-chat';
   var syncEndpoint=script.getAttribute('data-deskroute-sync-endpoint')||script.getAttribute('data-cxroute-sync-endpoint')||'https://dbhwjzznwhukoogjewfl.supabase.co/functions/v1/cxroute-widget-sync';
-  if(!key)return;
+  if(!key||document.getElementById('deskroute-widget-host'))return;
   var root=document.createElement('div');
   root.id='deskroute-widget-host';
   document.body.appendChild(root);
@@ -35,11 +35,15 @@
   function persistState(){if(!conversationId||!visitorToken)return;try{localStorage.setItem(storageKey,JSON.stringify({conversationId:conversationId,visitorToken:visitorToken,name:savedName,email:savedEmail,expiresAt:Date.now()+30*24*60*60*1000}))}catch(e){}}
   function clearState(){conversationId='';visitorToken='';savedName='';savedEmail='';historyLoaded=false;lastSeen='';try{localStorage.removeItem(storageKey);sessionStorage.removeItem(legacyKey);localStorage.removeItem(legacyKey)}catch(e){}}
   var cfg=null,lastSeen='',timer=null,historyLoaded=false,seenMessageIds=new Set();
+  // Every accepted sync belongs to exactly one epoch. Discard any superseded response.
+  var syncEpoch=0,syncInFlight=null;
+  function invalidateSync(){syncEpoch++;syncInFlight=null;}
+  function stopPolling(){if(timer){clearInterval(timer);timer=null;}}
   readState();
   function add(text,kind){var d=document.createElement('div');d.className='dr-msg '+(kind||'');d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
   function setError(text){note.textContent=text||'';note.className='dr-note'+(text?' dr-err':'')}
   function recoverExpiredSession(message){
-    clearState();if(timer){clearInterval(timer);timer=null;}
+    invalidateSync();stopPolling();clearState();
     msgs.replaceChildren();seenMessageIds.clear();form.classList.remove('dr-compact');
     fields.classList.toggle('dr-hidden',!(cfg&&(cfg.require_name||cfg.require_email)));
     nameIn.required=!!(cfg&&cfg.require_name);emailIn.required=!!(cfg&&cfg.require_email);
@@ -60,38 +64,63 @@
       nameIn.value=savedName;emailIn.value=savedEmail;
     }catch(e){head.textContent=title;pre.textContent='Support is temporarily unavailable.';setError(e.message)}
   }
-  async function sync(includeHistory){
-    if(!conversationId||!visitorToken||document.hidden)return false;
+  function sync(includeHistory){
+    if(!conversationId||!visitorToken||document.hidden)return Promise.resolve(false);
     if(!historyLoaded)includeHistory=true;
-    var syncConversation=conversationId;
-    try{
-      var payload={widgetKey:key,conversationId:syncConversation,visitorToken:visitorToken,after:includeHistory?null:(lastSeen||null)};
-      if(includeHistory)payload.includeHistory=true;
-      var r=await fetch(syncEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
-      var j=await r.json();if(conversationId!==syncConversation)return false;if(!r.ok){if(r.status===403&&(j.reset===true||j.error==='Conversation access denied'))recoverExpiredSession();return false;}
-      var items=j.messages||[];
-      if(includeHistory){msgs.innerHTML='';seenMessageIds.clear();historyLoaded=true;lastSeen='';}
-      items.forEach(function(m){
-        var id=m.id?String(m.id):'';
-        if(id&&seenMessageIds.has(id))return;
-        if(id)seenMessageIds.add(id);
-        var kind=m.direction==='inbound'?'me':((m.author_type==='agent'||m.author_type==='ai')?'':'sys');
-        add(m.body,kind);
-        if(m.created_at&&(!lastSeen||m.created_at>lastSeen))lastSeen=m.created_at;
-      });
-      return true;
-    }catch(e){return false}
+    if(syncInFlight){
+      // A full refresh may supersede a partial sync; other requests join the existing fetch.
+      if(!includeHistory||syncInFlight.full)return syncInFlight.promise;
+      invalidateSync();
+    }
+    var epoch=syncEpoch,syncConversation=conversationId,syncToken=visitorToken;
+    var task=(async function(){
+      try{
+        var payload={widgetKey:key,conversationId:syncConversation,visitorToken:syncToken,after:includeHistory?null:(lastSeen||null)};
+        if(includeHistory)payload.includeHistory=true;
+        var r=await fetch(syncEndpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+        var j=await r.json();
+        if(epoch!==syncEpoch||conversationId!==syncConversation||visitorToken!==syncToken)return false;
+        if(!r.ok){if(r.status===403&&(j.reset===true||j.error==='Conversation access denied'))recoverExpiredSession();return false;}
+        var items=Array.isArray(j.messages)?j.messages:[];
+        if(includeHistory){msgs.replaceChildren();seenMessageIds.clear();historyLoaded=true;lastSeen='';}
+        items.forEach(function(m){
+          if(!m||typeof m.body!=='string')return;
+          var id=m.id?String(m.id):'';
+          if(id&&seenMessageIds.has(id))return;
+          if(id)seenMessageIds.add(id);
+          var kind=m.direction==='inbound'?'me':((m.author_type==='agent'||m.author_type==='ai')?'':'sys');
+          add(m.body,kind);
+          if(m.created_at&&(!lastSeen||m.created_at>lastSeen))lastSeen=m.created_at;
+        });
+        return true;
+      }catch(e){return false}
+    })();
+    var current={full:includeHistory,promise:task};syncInFlight=current;
+    task.then(function(){if(syncInFlight===current)syncInFlight=null;});
+    return task;
   }
-  function beginPolling(){if(timer)clearInterval(timer);if(!conversationId||!visitorToken)return;timer=setInterval(function(){sync(false)},3000);sync(false)}
-  btn.onclick=async function(){panel.classList.add('open');btn.style.display='none';btn.setAttribute('aria-expanded','true');ta.focus();if(conversationId){if(!historyLoaded)await sync(true);beginPolling()}};
-  close.onclick=function(){panel.classList.remove('open');btn.style.display='block';btn.setAttribute('aria-expanded','false');if(timer){clearInterval(timer);timer=null}btn.focus()};
+  function beginPolling(){
+    stopPolling();
+    if(!panel.classList.contains('open')||!conversationId||!visitorToken||send.disabled)return;
+    timer=setInterval(function(){if(!send.disabled)sync(false)},3000);
+    sync(false);
+  }
+  btn.onclick=async function(){
+    panel.classList.add('open');btn.style.display='none';btn.setAttribute('aria-expanded','true');ta.focus();
+    if(conversationId&&!send.disabled){if(!historyLoaded)await sync(true);beginPolling()}
+  };
+  close.onclick=function(){
+    panel.classList.remove('open');btn.style.display='block';btn.setAttribute('aria-expanded','false');
+    stopPolling();if(!send.disabled)invalidateSync();btn.focus();
+  };
   sh.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&panel.classList.contains('open')){ev.preventDefault();close.click()}});
   form.onsubmit=async function(ev){
     ev.preventDefault();if(send.disabled)return;setError('');
     var message=ta.value.trim();if(!message)return;
     if(cfg&&cfg.require_name&&!nameIn.value.trim()){setError('Please enter your name.');return}
     if(cfg&&cfg.require_email&&!emailIn.value.trim()){setError('Please enter your email.');return}
-    send.disabled=true;var pending=add(message,'me');ta.value='';
+    // Suspend polling and invalidate any pre-send response before adding optimistic UI.
+    stopPolling();invalidateSync();send.disabled=true;var pending=add(message,'me');ta.value='';
     savedName=nameIn.value.trim();savedEmail=emailIn.value.trim();
     try{
       var r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({widgetKey:key,message:message,conversationId:conversationId||undefined,visitorToken:visitorToken||undefined,visitorName:savedName||undefined,visitorEmail:savedEmail||undefined,locale:navigator.language||'en-GB'})});
@@ -101,11 +130,13 @@
         throw new Error(j.error||'Could not send message');
       }
       if(j.conversationId&&j.visitorToken){conversationId=j.conversationId;visitorToken=String(j.visitorToken);persistState();compactComposer()}
+      var acknowledgedConversation=conversationId;
       var loaded=await sync(true);
-      if(!loaded){historyLoaded=false;if(j.answer)add(j.answer,j.needsHuman?'sys':'');}
-      beginPolling();
+      // If sync failed transiently, show one provisional reply; the next full history
+      // refresh replaces it with the authoritative ID-bearing message instead of appending.
+      if(!loaded&&conversationId===acknowledgedConversation&&conversationId){historyLoaded=false;if(j.answer)add(j.answer,j.needsHuman?'sys':'');}
     }catch(e){if(pending.isConnected)pending.remove();if(!ta.value)ta.value=message;setError('Your message could not be sent. Please try again.')}
-    finally{send.disabled=false;ta.focus()}
+    finally{send.disabled=false;if(panel.classList.contains('open')){ta.focus();beginPolling()}}
   };
   btn.setAttribute('aria-expanded','false');
   loadConfig().then(function(){
